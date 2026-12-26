@@ -1,0 +1,13 @@
+# /etc/cloudflared/config.yml
+# Zero open router ports: cloudflared dials OUT to Cloudflare and forwards ONLY to loopback.
+tunnel: REPLACE_WITH_YOUR_TUNNEL_UUID
+credentials-file: /etc/cloudflared/REPLACE_WITH_YOUR_TUNNEL_UUID.json
+
+ingress:
+  - hostname: photos.example.com
+    service: http://127.0.0.1:8080
+    originRequest:
+      connectTimeout: 15s
+      # Matches Reelay chunked uploads (default 16 MiB, max 25 MiB — well under Cloudflare Free's 100 MB cap).
+      noTLSVerify: false
+  - service: http_status:404

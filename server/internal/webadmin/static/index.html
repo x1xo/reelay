@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reelay Admin</title>
+  <link rel="stylesheet" href="/admin/styles.css">
+</head>
+<body>
+  <div id="login-view" class="shell-login">
+    <div class="login-card">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <h1>Reelay</h1>
+      </div>
+      <p class="subtitle">Private gallery server administration</p>
+      <form id="login-form" autocomplete="on">
+        <label for="login-email">Email</label>
+        <input id="login-email" name="email" type="email" required placeholder="admin@example.com">
+        <label for="login-password">Password</label>
+        <input id="login-password" name="password" type="password" required placeholder="Password">
+        <p id="login-error" class="error-text" hidden></p>
+        <button id="login-submit" type="submit" class="btn btn-primary btn-full">Sign in</button>
+      </form>
+      <p class="hint">Password sign-in is only enabled for accounts configured with a fallback password.</p>
+    </div>
+  </div>
+
+  <div id="app-view" class="shell-app" hidden>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-title">Reelay</span>
+        <span class="role-label">Admin</span>
+      </div>
+      <nav class="nav-tabs" aria-label="Admin sections">
+        <button type="button" class="tab active" data-tab="users">Users</button>
+        <button type="button" class="tab" data-tab="audit">Audit Log</button>
+      </nav>
+      <div class="topbar-actions">
+        <span id="whoami" class="muted"></span>
+        <button type="button" id="logout-btn" class="btn btn-ghost">Sign out</button>
+      </div>
+    </header>
+
+    <main class="container">
+      <section class="stats-row" aria-label="Server storage summary">
+        <div class="stat">
+          <span class="stat-label">Active Users</span>
+          <strong id="stat-users">—</strong>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Backed-up Media</span>
+          <strong id="stat-media">—</strong>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Library Size</span>
+          <strong id="stat-used">—</strong>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Disk Free</span>
+          <strong id="stat-free">—</strong>
+        </div>
+      </section>
+
+      <section id="tab-users" class="panel">
+        <div class="panel-head">
+          <h2>Accounts &amp; Devices</h2>
+          <button type="button" id="open-create-btn" class="btn btn-primary">New user</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>User</th>
+                <th>Role</th>
+                <th>Status</th>
+                <th>Storage</th>
+                <th>Devices</th>
+                <th>Password</th>
+                <th class="align-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="users-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="tab-audit" class="panel" hidden>
+        <div class="panel-head">
+          <h2>Security Audit Log</h2>
+          <button type="button" id="refresh-audit-btn" class="btn btn-ghost">Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Action</th>
+                <th>Actor</th>
+                <th>Target</th>
+                <th>IP</th>
+              </tr>
+            </thead>
+            <tbody id="audit-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="create-user-dialog">
+    <form id="create-user-form" method="dialog" class="dialog-body">
+      <h3>Create user</h3>
+      <label for="cu-name">Display name</label>
+      <input id="cu-name" required maxlength="80" placeholder="Alex">
+      <label for="cu-email">Email (optional unless password fallback enabled)</label>
+      <input id="cu-email" type="email" placeholder="alex@example.com">
+      <label for="cu-role">Role</label>
+      <select id="cu-role">
+        <option value="user">Standard user</option>
+        <option value="admin">Admin</option>
+      </select>
+      <label class="checkbox-row">
+        <input id="cu-pw-enabled" type="checkbox">
+        <span>Allow email/password fallback login</span>
+      </label>
+      <div id="cu-pw-group" hidden>
+        <label for="cu-password">Fallback password (min 10 chars)</label>
+        <input id="cu-password" type="password" minlength="10">
+      </div>
+      <label for="cu-quota">Storage quota in GB (optional)</label>
+      <input id="cu-quota" type="number" min="0" step="1" placeholder="Unlimited">
+      <p id="cu-error" class="error-text" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" data-close="create-user-dialog">Cancel</button>
+        <button type="submit" class="btn btn-primary">Create</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="qr-dialog">
+    <div class="dialog-body qr-body">
+      <h3 id="qr-title">One-time Login QR</h3>
+      <p class="subtitle">Scan inside the Reelay Android app. Expires in 10 minutes and works once.</p>
+      <div class="qr-frame">
+        <img id="qr-image" alt="One-time onboarding QR code">
+      </div>
+      <p id="qr-expiry" class="muted"></p>
+      <div class="dialog-actions">
+        <button type="button" id="qr-revoke-btn" class="btn btn-danger">Revoke token</button>
+        <button type="button" class="btn btn-primary" data-close="qr-dialog">Done</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="devices-dialog">
+    <div class="dialog-body">
+      <h3 id="devices-title">Paired Devices</h3>
+      <div id="devices-list" class="devices-list"></div>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-primary" data-close="devices-dialog">Close</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="/admin/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,39 @@
+[Unit]
+Description=Reelay self-hosted gallery backup server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=reelay
+Group=reelay
+WorkingDirectory=/var/lib/reelay
+
+# Store configuration in /etc/reelay/reelay.env (chmod 0600, owned by root:reelay)
+EnvironmentFile=/etc/reelay/reelay.env
+ExecStart=/usr/local/bin/reelay serve
+
+Restart=on-failure
+RestartSec=5s
+
+# Process hardening (least privilege for Raspberry Pi)
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=false
+SystemCallArchitectures=native
+UMask=0077
+# List every Reelay storage mount point here (Admin Console -> Mounts).
+# Add new paths if the USB drives are mounted somewhere other than /mnt/gallery.
+ReadWritePaths=/var/lib/reelay /mnt/gallery
+
+[Install]
+WantedBy=multi-user.target

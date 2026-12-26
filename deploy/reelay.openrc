@@ -1,0 +1,39 @@
+#!/sbin/openrc-run
+
+name="Reelay"
+description="Reelay self-hosted gallery backup server"
+
+# Load the same /etc/reelay/reelay.env used by the CLI commands.
+if [ -r /etc/reelay/reelay.env ]; then
+	set -a
+	. /etc/reelay/reelay.env
+	set +a
+fi
+
+supervisor=supervise-daemon
+command="/usr/local/bin/reelay"
+command_args="serve"
+command_user="reelay:reelay"
+directory="/var/lib/reelay"
+pidfile="/run/reelay.pid"
+output_log="/var/log/reelay.log"
+error_log="/var/log/reelay.log"
+respawn_delay="5"
+respawn_max="5"
+respawn_period="300"
+retry="TERM/30/KILL/10"
+umask="0077"
+
+depend() {
+	need net
+	after firewall
+}
+
+start_pre() {
+	checkpath --directory --owner reelay:reelay --mode 0700 /var/lib/reelay
+	checkpath --file --owner reelay:reelay --mode 0640 /var/log/reelay.log
+	if [ ! -r /etc/reelay/reelay.env ]; then
+		eerror "Missing /etc/reelay/reelay.env"
+		return 1
+	fi
+}

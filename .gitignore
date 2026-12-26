@@ -1,0 +1,38 @@
+# Build outputs
+/dist/
+/server/cmd/dist/
+/server/reelay
+/android/build/
+/android/app/build/
+/android/.gradle/
+/android/.kotlin/
+/android/local.properties
+
+# Packaged Android artifacts
+*.apk
+*.aab
+
+# Go build/test artifacts
+*.test
+*.out
+
+# Runtime data and logs
+*.db
+*.db-shm
+*.db-wal
+*.log
+
+# Local secrets / signing material
+.env
+.env.*
+*.jks
+*.keystore
+*.pem
+*.key
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+*.iml
