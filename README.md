@@ -2,9 +2,15 @@
 
 **Self-hosted photo and video backup for Android.**
 
-Reelay keeps a private copy of your camera roll on storage you own. A native Android app uploads originals in resumable chunks; a small Go server stores them across USB mounts, tracks them in SQLite, and exposes an admin console. Remote access goes through a Cloudflare Tunnel, so the server can stay on a home network with no router ports open.
+Reelay keeps a private copy of your camera roll on storage you own. A native Android app uploads originals in resumable chunks; a small Go server stores them across mounted drives, tracks them in SQLite, and exposes an admin console. Remote access can go through an outbound tunnel or reverse proxy, so the server can stay on a home network even when inbound ports are blocked.
 
 *Personal project, actively developed — built for my own library and as a portfolio project.*
+
+## Why I built this
+
+I wanted my own local backup gallery: my photos and videos on storage I control, with a proper Android app and a small server that stays in my own network.
+
+My ISP blocks inbound port forwarding, so the usual "open a port and expose a home server" approach was not an option. Rather than give up or move the library to a cloud provider, Reelay is built around that constraint: the server listens on loopback and is reached through an outbound tunnel, a reverse proxy, or a private VPN — whichever fits the network. Nothing in Reelay requires a particular tunnel provider, hostname, or piece of hardware; it runs on any 64-bit Linux host that can hold the library.
 
 ## Why Reelay
 
@@ -12,7 +18,7 @@ Reelay keeps a private copy of your camera roll on storage you own. A native And
 - **Your storage, your rules.** Media lives on Linux-mounted USB drives. There is no third-party photo cloud; files and metadata stay on storage you control.
 - **Reliable phone uploads.** Resumable chunked uploads, background foreground-service sync, progress notifications with speed and ETA, and a persistent pause/resume flow.
 - **Administration that fits the device in your hand.** Manage users, mounts, albums and cleanup from the Android app or the embedded web admin console.
-- **Small operational footprint.** One static Go binary, SQLite in WAL mode, an OpenRC or systemd service, and `cloudflared` for HTTPS.
+- **Small operational footprint.** One static Go binary, SQLite in WAL mode, a systemd or OpenRC service, and a tunnel or reverse proxy for HTTPS.
 
 ## Features
 
@@ -23,7 +29,7 @@ Reelay keeps a private copy of your camera roll on storage you own. A native And
 | Integrity | SHA-256 verification on upload and mount transfers; originals are never modified |
 | Albums | Device-folder albums plus custom albums |
 | Admin | Android admin console and responsive embedded web UI |
-| Access | Self-service user QR onboarding; one-time tokens; optional password login |
+| Access | Self-service QR onboarding, optional password login, and outbound-only remote access |
 | Cleanup | Server Trash; delete propagation is off by default and heavily guarded |
 | Deployment | systemd and Alpine/OpenRC service files, Cloudflare Tunnel and nginx examples |
 | Mobile UX | Material 3 Compose UI; background sync; pause/resume; fixed-height failed-upload list |
@@ -32,10 +38,9 @@ Reelay keeps a private copy of your camera roll on storage you own. A native And
 
 ```mermaid
 flowchart LR
-    A["Android app"] -->|"HTTPS · 16 MiB chunks"| B["Cloudflare edge"]
-    B --> C["cloudflared"]
-    C -->|"127.0.0.1:8080"| D["Reelay server<br/>Go + SQLite"]
-    D --> E["USB mounts<br/>originals · thumbs · tmp"]
+    A["Android app"] -->|"HTTPS · 16 MiB chunks"| B["HTTPS endpoint<br/>tunnel or reverse proxy"]
+    B -->|"loopback HTTP"| D["Reelay server<br/>Go + SQLite"]
+    D --> E["Media mounts<br/>originals · thumbs · tmp"]
     F["Web admin"] --> B
 ```
 
@@ -63,7 +68,7 @@ The live database is stored on the system disk at `REELAY_DB_PATH` (for example 
 | Server | Go, `net/http`, SQLite via `modernc.org/sqlite`, Argon2id, embedded web admin |
 | Android | Kotlin, Jetpack Compose, Room, WorkManager, OkHttp, Media3, CameraX, ZXing |
 | Storage | Linux mount points, typically ext4 USB drives |
-| Edge | Cloudflare Tunnel (`cloudflared`); optional nginx TLS reverse proxy |
+| Remote access | Outbound tunnel or reverse proxy; Cloudflare Tunnel and nginx examples included |
 | Operations | systemd / OpenRC, cron SQLite backups |
 
 ## Repository layout
@@ -107,10 +112,10 @@ Release signing is covered in the [deployment guide](deploy/DEPLOYMENT.md#5-andr
 
 The complete walkthrough lives in **[deploy/DEPLOYMENT.md](deploy/DEPLOYMENT.md)**. It covers:
 
-- Raspberry Pi / Debian and Alpine Linux installation, including systemd and OpenRC
+- Linux installation (Debian/systemd and Alpine/OpenRC examples)
 - environment configuration and the initial admin bootstrap
-- USB mount setup and the required storage layout
-- Cloudflare Tunnel setup and an nginx HTTPS alternative
+- storage-mount setup and the required layout
+- remote access through an outbound tunnel (Cloudflare Tunnel example), an nginx HTTPS reverse proxy, or a private VPN
 - automated SQLite backups and off-site media backup guidance
 - Android release signing
 - local HTTP testing, background sync, pause behavior, and troubleshooting

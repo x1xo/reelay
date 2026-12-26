@@ -1,41 +1,46 @@
-# Reelay Deployment Guide (Raspberry Pi + Cloudflare Tunnel + Android)
+# Reelay Deployment Guide
 
-Reelay runs as a single static Go binary (`linux/arm64`) bound strictly to `127.0.0.1:8080`, paired with SQLite (WAL mode) and exposed over HTTPS exclusively through `cloudflared` with zero open router ports.
+Reelay runs as a single static Go server binary (`linux/amd64` or `linux/arm64`) bound to `127.0.0.1:8080` by default, paired with SQLite in WAL mode. It expects an HTTPS endpoint in front of it. That endpoint can be an outbound tunnel, a reverse proxy, or a private VPN — whichever fits the network.
 
 See the [project README](../README.md) for the project overview and local build commands.
 
 **Before you begin**
 
-- A 64-bit Linux host (Raspberry Pi OS arm64, Debian, or Alpine Linux)
+- A 64-bit Linux host (for example a Raspberry Pi, mini PC, NAS, VM, or Debian/Alpine server)
 - Go 1.26+ on the build machine
 - A USB drive or other real Linux mount point for media
-- A Cloudflare-managed domain if using `cloudflared`, or nginx with a TLS certificate
+- A domain and HTTPS endpoint: an outbound tunnel such as Cloudflare Tunnel, a reverse proxy with a TLS certificate, or a VPN. Cloudflare Tunnel and nginx are used as worked examples below.
 - JDK 17, Android SDK 35, and Gradle 8.7 to build the Android app
 - Optional: `ffmpeg` for video/HEIC thumbnails
 
 ---
 
-## 1. Architecture Decisions Confirmed
+## 1. Architecture
 
 - **Admin View**: Hosted **both** inside the Android app (hidden for standard users; accessible via Settings → Open Admin Console for admins) **and** as a lightweight self-contained embedded web UI at `https://<your-domain>/admin/` (strict CSP, zero external CDNs, `HttpOnly; SameSite=Strict; Secure` cookie session + double-submit `X-CSRF-Token` header).
 - **Albums Mapping**: Automatically creates `synced` albums per device folder from Android's `BUCKET_DISPLAY_NAME` (falling back to the last segment of `RELATIVE_PATH`, e.g., `Camera`, `Screenshots`, `Download`), plus full CRUD for `custom` albums.
 - **Storage Mounts**: Media is stored on existing Linux mount points (for example two USB filesystems) in `<mount>/reelay/{originals,thumbs,tmp}`. The Android Admin Console's **Mounts** tab registers, renames, enables/disables, transfers off, and removes mounts. A file is placed on the enabled online mount with the most free space; users see one combined gallery.
-- **Upload Protocol**: Resumable chunked API (`POST /api/v1/uploads`, `GET /api/v1/uploads/{id}`, `PATCH /api/v1/uploads/{id}` with `Upload-Offset`, `POST /api/v1/uploads/{id}/complete`) defaulting to **16 MiB chunks** (server max **25 MiB**), well under Cloudflare Free's 100 MB per-request body limit.
+- **Upload Protocol**: Resumable chunked API (`POST /api/v1/uploads`, `GET /api/v1/uploads/{id}`, `PATCH /api/v1/uploads/{id}` with `Upload-Offset`, `POST /api/v1/uploads/{id}/complete`) defaulting to **16 MiB chunks** (server max **25 MiB**), well under common 100 MB proxy/CDN request limits.
 - **Zero-Strip Guarantee**: Originals are streamed untouched via `MediaStore.setRequireOriginal(uri)`, SHA-256 verified bit-for-bit on commit, stored under UUID-derived paths with `os.Chtimes`, and never overwritten. Thumbnails/video posters are written separately under `thumbs/` on the same storage mount.
-- **Optional Video/HEIC Thumbnails**: Install `ffmpeg` on the Pi (`sudo apt-get install -y ffmpeg`) to enable separate video poster frame extraction and HEIC thumbnail previews. Originals are opened strictly read-only.
+- **Optional Video/HEIC Thumbnails**: Install `ffmpeg` on the server (`sudo apt-get install -y ffmpeg` on Debian/Ubuntu or `apk add ffmpeg` on Alpine) to enable separate video poster frame extraction and HEIC thumbnail previews. Originals are opened strictly read-only.
 
 ---
 
-## 2. Raspberry Pi Server Setup (`linux/arm64`)
+## 2. Server Setup (Linux)
 
 ### Build / copy the binary
-From your workstation:
+Build on the server, or cross-compile from a workstation:
 ```bash
 cd server
+# Native build for the machine you are on:
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ../dist/reelay ./cmd/reelay
+
+# Cross-compile examples:
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o ../dist/reelay-linux-arm64 ./cmd/reelay
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ../dist/reelay-linux-amd64 ./cmd/reelay
 ```
 
-On the Raspberry Pi (Raspberry Pi OS 64-bit / Debian arm64):
+Copy the binary to the server if you built it elsewhere. Then create the service account and directories (Debian/Ubuntu example):
 ```bash
 sudo useradd --system --home /var/lib/reelay --shell /usr/sbin/nologin reelay
 sudo mkdir -p /var/lib/reelay /mnt/gallery/backups/sqlite /etc/reelay
@@ -76,7 +81,7 @@ Protect the env file:
 sudo chown root:reelay /etc/reelay/reelay.env
 sudo chmod 640 /etc/reelay/reelay.env
 ```
-> On a 512 MB Raspberry Pi Zero 2 W, lower `REELAY_ARGON_MEMORY_KIB=32768` and keep `REELAY_THUMB_WORKERS=1`.
+> On a 512 MB host, lower `REELAY_ARGON_MEMORY_KIB=32768` and keep `REELAY_THUMB_WORKERS=1`.
 
 ### Bootstrap the initial admin account (no default passwords!)
 Option A — password + web admin access + QR payload:
@@ -100,7 +105,7 @@ sudo -u reelay /usr/local/bin/reelay bootstrap-admin \
 ```
 Clear shell history if you typed a password inline, or read from a password manager / stdin pipe.
 
-### Enable systemd service
+### Enable the systemd service (Debian/Ubuntu example)
 ```bash
 sudo install -m 0644 deploy/reelay.service /etc/systemd/system/reelay.service
 sudo systemctl daemon-reload
@@ -109,7 +114,7 @@ sudo systemctl status reelay
 curl -s http://127.0.0.1:8080/healthz   # {"status":"ok"}
 ```
 
-### Alpine Linux / OpenRC
+### Example: Alpine Linux / OpenRC
 
 On Alpine, use the OpenRC service instead of the systemd unit. The service user should match the owner of the USB mount roots, or you must chown the mounts:
 
@@ -131,11 +136,11 @@ sudo rc-service reelay status
 
 The OpenRC script sources `/etc/reelay/reelay.env`, runs as `reelay`, and logs to `/var/log/reelay.log`. OpenRC does not provide systemd's `ReadWritePaths` sandbox, so the mount ownership above is the only permission requirement.
 
-### Storage mounts (USB drives)
+### Storage mounts
 
 This version no longer uses a single `REELAY_STORAGE_ROOT`. Media must live on storage mounts registered from the Android Admin Console. The live SQLite database remains at `REELAY_DB_PATH` on the system disk (`/var/lib/reelay/reelay.db`), never on a storage mount. Files under `/mnt/gallery/backups/sqlite` are optional gzipped SQLite backups created by `backup-sqlite.sh`, not the live database.
 
-1. Mount the USB filesystems in Linux first (fstab or systemd mount units). Reelay requires a **real Linux mount point**; `/` and ordinary directories are rejected. Example paths: `/mnt/usb1` and `/mnt/usb2`. ProtectHome=true means mounts under `/home` are not accessible.
+1. Mount the storage filesystems in Linux first (fstab or your init system's mount units). Reelay requires a **real Linux mount point**; `/` and ordinary directories are rejected. Example paths: `/mnt/usb1` and `/mnt/usb2`. If you use the provided hardened systemd unit, `ProtectHome=true` means mounts under `/home` are not accessible.
 2. Make sure the `reelay` service user can write to the mount roots. For ext4 drives, for example:
    ```bash
    sudo chown -R reelay:reelay /mnt/usb1 /mnt/usb2
@@ -160,9 +165,19 @@ Uploads are placed on the enabled, online mount with the most free space after a
 
 ---
 
-## 3. Cloudflare Tunnel (`cloudflared`) Setup
+## 3. Remote Access (tunnel, reverse proxy, or VPN)
 
-1. Install `cloudflared` (arm64 `.deb` from Cloudflare) on the Raspberry Pi.
+Reelay binds to loopback by default and does not terminate TLS itself. Choose the HTTPS path that fits the network:
+
+- **Outbound tunnel** — for example Cloudflare Tunnel. Useful when the ISP blocks inbound port forwarding or the server is behind CGNAT. The tunnel connects outbound and forwards to `127.0.0.1:8080`.
+- **Reverse proxy** — nginx, Caddy, or similar on a host with reachable ports and a TLS certificate.
+- **Private VPN** — WireGuard, Tailscale, or similar if you do not need public exposure.
+
+The examples below use Cloudflare Tunnel and nginx. Reelay does not require either; any HTTPS endpoint that terminates cleanly and proxies to the loopback server should work.
+
+### Option A: outbound tunnel (Cloudflare Tunnel example)
+
+1. Install `cloudflared` on the server (for example, the arm64 `.deb` on Debian/Ubuntu).
 2. Authenticate and create a named tunnel:
    ```bash
    cloudflared tunnel login
@@ -176,7 +191,7 @@ Uploads are placed on the enabled, online mount with the most free space after a
    sudo systemctl enable --now cloudflared
    ```
 5. Verify externally: `curl -s https://photos.example.com/healthz` returns `{"status":"ok"}`. No router port forwarding is required.
-6. Confirm UFW/firewall denies inbound connections to port 8080 (Reelay itself refuses non-loopback binds unless `--allow-non-loopback` is explicitly set).
+6. If you are using an outbound tunnel, confirm your firewall denies inbound connections to port 8080 from the internet (Reelay itself refuses non-loopback binds unless `--allow-non-loopback` is explicitly set).
 
 > **Docker note:** If `cloudflared` runs in Docker, start it with host networking. With the default bridge network, `127.0.0.1:8080` inside the container is the container itself, not Reelay, and Cloudflare returns **502 Bad Gateway** even though the server is healthy. For example:
 >
@@ -187,7 +202,7 @@ Uploads are placed on the enabled, online mount with the most free space after a
 >
 > With a dashboard-managed public hostname, use `http://127.0.0.1:8080` as the service URL.
 
-### Alternative: nginx HTTPS reverse proxy
+### Option B: nginx HTTPS reverse proxy
 
 If nginx terminates TLS and proxies to Reelay on `127.0.0.1:8080`, nginx's default `client_max_body_size` of **1 MB** will reject uploads larger than 1 MB with `413 Request Entity Too Large`. Reelay uses up to 25 MiB chunks, so raise the limit in the nginx `server` block:
 
@@ -196,7 +211,7 @@ server {
     server_name photos.example.com;
 
     # Reelay uploads up to 25 MiB chunks; default 1m causes HTTP 413.
-    # Keep <=100m if Cloudflare sits in front of this nginx.
+    # Keep <=100m if another CDN or proxy sits in front of this nginx.
     client_max_body_size 100m;
 
     location / {
