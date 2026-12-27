@@ -343,7 +343,13 @@ private fun QrScannerOverlay(
                         .build()
 
                     val reader = MultiFormatReader().apply {
-                        setHints(mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE)))
+                        setHints(
+                            mapOf(
+                                DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
+                                DecodeHintType.TRY_HARDER to true,
+                                DecodeHintType.ALSO_INVERTED to true
+                            )
+                        )
                     }
 
                     analysis.setAnalyzer(executor) { imageProxy: ImageProxy ->
@@ -395,18 +401,42 @@ private fun QrScannerOverlay(
 
 private fun decodeQrFrame(image: ImageProxy, reader: MultiFormatReader): String? {
     val plane = image.planes.firstOrNull() ?: return null
-    val buffer = plane.buffer
-    val data = ByteArray(buffer.remaining())
-    buffer.get(data)
+    val width = image.width
+    val height = image.height
+    val rowStride = plane.rowStride
+    val pixelStride = plane.pixelStride
+    val buffer = plane.buffer.duplicate()
+
+    // YUV_420_888 rows are commonly padded to a larger rowStride. Copying the
+    // raw buffer and treating it as width*height corrupts every row after the
+    // first and silently breaks QR decoding on many camera pipelines.
+    val luminance = ByteArray(width * height)
+    if (pixelStride == 1) {
+        for (row in 0 until height) {
+            val rowOffset = row * rowStride
+            if (rowOffset + width > buffer.limit()) return null
+            buffer.position(rowOffset)
+            buffer.get(luminance, row * width, width)
+        }
+    } else {
+        for (row in 0 until height) {
+            for (col in 0 until width) {
+                val offset = row * rowStride + col * pixelStride
+                if (offset >= buffer.limit()) return null
+                luminance[row * width + col] = buffer.get(offset)
+            }
+        }
+    }
+
     return runCatching {
         val source = PlanarYUVLuminanceSource(
-            data,
-            image.width,
-            image.height,
+            luminance,
+            width,
+            height,
             0,
             0,
-            image.width,
-            image.height,
+            width,
+            height,
             false
         )
         val bitmap = BinaryBitmap(HybridBinarizer(source))
