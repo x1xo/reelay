@@ -12,6 +12,7 @@ See the [project README](../README.md) for the project overview and local build 
 - A domain and HTTPS endpoint: an outbound tunnel such as Cloudflare Tunnel, a reverse proxy with a TLS certificate, or a VPN. Cloudflare Tunnel and nginx are used as worked examples below.
 - JDK 17, Android SDK 35, and Gradle 8.7 to build the Android app
 - Optional: `ffmpeg` for video/HEIC thumbnails
+- Optional: Docker for a containerized server deployment
 
 ---
 
@@ -136,6 +137,61 @@ sudo rc-service reelay status
 
 The OpenRC script sources `/etc/reelay/reelay.env`, runs as `reelay`, and logs to `/var/log/reelay.log`. OpenRC does not provide systemd's `ReadWritePaths` sandbox, so the mount ownership above is the only permission requirement.
 
+### Docker (optional)
+
+The repository includes a multi-stage `Dockerfile`. It builds the static server binary, runs it as UID/GID 1000, includes `ffmpeg` by default, and exposes a built-in `/healthz` healthcheck. No server source changes are required for container use.
+
+Build the image:
+```bash
+docker build -t reelay:local .
+```
+To match a different host UID/GID for a media mount, or to skip `ffmpeg` and keep the image smaller:
+```bash
+docker build \
+  --build-arg UID=1000 \
+  --build-arg GID=1000 \
+  --build-arg INSTALL_FFMPEG=false \
+  -t reelay:local .
+```
+
+Create a Docker-specific environment file (do **not** pass the native `/etc/reelay/reelay.env` unchanged — it binds to `127.0.0.1`):
+```bash
+cp deploy/reelay.env.docker.example deploy/reelay.env.docker
+sudo editor deploy/reelay.env.docker
+```
+Set `REELAY_PUBLIC_BASE_URL` to the public HTTPS URL. The example keeps the container-required values `REELAY_LISTEN_ADDR=0.0.0.0:8080` and `REELAY_ALLOW_NON_LOOPBACK=true`; `deploy/reelay.env.docker` is ignored by Git.
+
+Create a database volume, mount media, and publish only on host loopback:
+```bash
+docker volume create reelay-data
+docker run -d --name reelay --restart unless-stopped \
+  --env-file deploy/reelay.env.docker \
+  -v reelay-data:/var/lib/reelay \
+  -v /mnt/usb1:/mnt/usb1 \
+  -p 127.0.0.1:8080:8080 \
+  reelay:local
+```
+The media bind mount must point at an already-mounted host filesystem. Inside the container, register the **container path** (`/mnt/usb1`) in the admin console, not the host path. Host mount roots must be writable by container UID 1000 (or by the UID you supplied at build time).
+
+Bootstrap the first admin through the image; the database volume must be the same one:
+```bash
+docker run --rm -i \
+  --env-file deploy/reelay.env.docker \
+  -v reelay-data:/var/lib/reelay \
+  reelay:local bootstrap-admin \
+    --email owner@example.com \
+    --display-name "Owner" \
+    --password-stdin \
+    --qr
+```
+
+Check container health with:
+```bash
+docker inspect --format '{{.State.Health.Status}}' reelay
+```
+
+Do not publish port 8080 directly to the internet. Publish it only on `127.0.0.1` for a host-side tunnel/proxy, or place a TLS-terminating proxy in front of it. If the proxy/tunnel is another container, put both on a shared Docker network and point the proxy at `http://reelay:8080`, or run the proxy with host networking. Keep in mind that client-IP trust in Reelay is loopback-only (`CF-Connecting-IP` is accepted only from `127.0.0.1`/`::1`); a bridge-network proxy will appear as a Docker network address. For strict client-IP behavior, run the proxy and Reelay with host networking (set `REELAY_LISTEN_ADDR=127.0.0.1:8080` for Reelay) or run Reelay natively.
+
 ### Storage mounts
 
 This version no longer uses a single `REELAY_STORAGE_ROOT`. Media must live on storage mounts registered from the Android Admin Console. The live SQLite database remains at `REELAY_DB_PATH` on the system disk (`/var/lib/reelay/reelay.db`), never on a storage mount. Files under `/mnt/gallery/backups/sqlite` are optional gzipped SQLite backups created by `backup-sqlite.sh`, not the live database.
@@ -251,6 +307,15 @@ Add:
 ```
 Back up the database plus every `<mount>/reelay/originals/` directory to an off-site / secondary drive (e.g., `restic` or `rsync`). Thumbnails under `<mount>/reelay/thumbs/` are fully regenerable.
 
+For the Docker deployment, the database lives in the `reelay-data` volume. Run the backup subcommand in a one-off container with the same volume and a mounted backup directory, for example:
+
+```bash
+docker run --rm \
+  -v reelay-data:/var/lib/reelay \
+  -v /mnt/gallery/backups/sqlite:/backups \
+  reelay:local backup --db /var/lib/reelay/reelay.db --out /backups/reelay.db
+```
+
 ---
 
 ## 5. Android Release APK Signing
@@ -342,6 +407,9 @@ Remove `REELAY_ALLOW_NON_LOOPBACK=true` and restart Reelay. The Android release 
 
 - **Video/HEIC thumbnails are missing.**
   Reelay logs that `ffmpeg` was not found and skips those thumbnails gracefully. Install `ffmpeg` for the service's `PATH`; originals are unaffected.
+
+- **A Docker container is running but not reachable through the proxy.**
+  Check `docker inspect --format '{{.State.Health.Status}}' reelay`. Make sure the selected env file keeps `REELAY_LISTEN_ADDR=0.0.0.0:8080` and `REELAY_ALLOW_NON_LOOPBACK=true`; a native host env file that sets `127.0.0.1` will override the image defaults and make the container unreachable through Docker's network.
 
 - **Background sync stops when the screen is off.**
   Allow notification permission on Android 13+, and exempt Reelay from aggressive battery optimization. The persistent status is shown in Settings and as a foreground notification while a sync runs.

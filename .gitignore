@@ -25,6 +25,7 @@
 # Local secrets / signing material
 .env
 .env.*
+/deploy/reelay.env.docker
 *.jks
 *.keystore
 *.pem

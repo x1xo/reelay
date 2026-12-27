@@ -78,6 +78,7 @@ server/     Go API, auth, storage, media handlers, thumbnails, embedded web admi
 android/    Native Android application
 deploy/     systemd/OpenRC services, environment template, tunnel/nginx examples, backups,
             and the full deployment guide
+Dockerfile  Multi-stage server image
 ```
 
 ## Build and test
@@ -108,6 +109,14 @@ gradle assembleDebug --no-daemon
 
 Release signing is covered in the [deployment guide](deploy/DEPLOYMENT.md#5-android-release-apk-signing). Debug builds allow local-network HTTP for testing; release builds are HTTPS-only.
 
+**Docker** — the server image is multi-stage and does not require a local Go toolchain:
+
+```bash
+docker build -t reelay:local .
+```
+
+The runtime image includes `ffmpeg` by default and runs as UID/GID 1000. See [Container deployment](deploy/DEPLOYMENT.md#docker-optional) for the required environment, volumes, mounts, and proxy notes.
+
 ## Deployment
 
 The complete walkthrough lives in **[deploy/DEPLOYMENT.md](deploy/DEPLOYMENT.md)**. It covers:
@@ -115,6 +124,7 @@ The complete walkthrough lives in **[deploy/DEPLOYMENT.md](deploy/DEPLOYMENT.md)
 - Linux installation (Debian/systemd and Alpine/OpenRC examples)
 - environment configuration and the initial admin bootstrap
 - storage-mount setup and the required layout
+- Docker image build and container deployment
 - remote access through an outbound tunnel (Cloudflare Tunnel example), an nginx HTTPS reverse proxy, or a private VPN
 - automated SQLite backups and off-site media backup guidance
 - Android release signing
@@ -122,7 +132,9 @@ The complete walkthrough lives in **[deploy/DEPLOYMENT.md](deploy/DEPLOYMENT.md)
 
 Supporting deployment files:
 
+- [Dockerfile](Dockerfile)
 - [Environment template](deploy/reelay.env.example)
+- [Docker environment template](deploy/reelay.env.docker.example)
 - [systemd unit](deploy/reelay.service)
 - [OpenRC init script](deploy/reelay.openrc)
 - [Cloudflare Tunnel example](deploy/cloudflared-config.yml)
@@ -130,7 +142,7 @@ Supporting deployment files:
 
 ## Security model
 
-- The server binds to `127.0.0.1:8080` by default and requires HTTPS for the public base URL.
+- The server binds to `127.0.0.1:8080` by default and requires HTTPS for the public base URL. The container image binds inside its own network namespace.
 - Public release builds of the Android app block cleartext traffic.
 - Passwords use Argon2id; there are no default accounts or passwords.
 - QR onboarding tokens are single-use, 256-bit, hashed server-side, and short-lived.
